@@ -1,0 +1,249 @@
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeCmdCtx, createFakePi } from "./fake-extension-api.js";
+import { createNovelExtension } from "./novel-ext.js";
+import { runWorldbookSubagent } from "./worldbook.js";
+
+vi.mock("./worldbook.js", () => ({
+  runWorldbookSubagent: vi.fn(async () => "ok"),
+}));
+
+const temps: string[] = [];
+
+function tempLab(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opennovel-ext-"));
+  temps.push(dir);
+  return dir;
+}
+
+function writeRel(labRoot: string, rel: string, body: string): void {
+  const abs = path.join(labRoot, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, body, "utf8");
+}
+
+function pad(s: string, n: number): string {
+  return s.length >= n ? s : s + "字".repeat(n - s.length);
+}
+
+function step8Table(chapters: Array<[number, number]>): string {
+  const lines = [
+    "# Step 8 · 场景表",
+    "",
+    "| # | POV | 地点 | 场景摘要 | 章 |",
+    "| --- | --- | --- | --- | --- |",
+  ];
+  for (let i = 1; i <= 8; i++) {
+    const chapter = chapters.find(([scene]) => scene === i)?.[1] ?? 1;
+    lines.push(`| ${i} | 甲 | 城 | 摘要${i} | ${chapter} |`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+function step9Plans(sceneCount = 8): string {
+  const parts = ["# Step 9 · 场景叙事计划", ""];
+  for (let i = 1; i <= sceneCount; i++) {
+    parts.push(`## 场景${i}`, "", pad(`场景${i}计划与冲突。`, 200), "");
+  }
+  return parts.join("\n");
+}
+
+function draftBody(n: number): string {
+  return `# 初稿 · 场景${n}\n\n${pad(`场景${n}正文。`, 400)}\n`;
+}
+
+async function mount(lab: string) {
+  const pi = createFakePi();
+  await createNovelExtension(lab)(pi.asApi());
+  return pi;
+}
+
+afterEach(() => {
+  while (temps.length) {
+    fs.rmSync(temps.pop()!, { recursive: true, force: true });
+  }
+});
+
+beforeEach(() => {
+  vi.mocked(runWorldbookSubagent).mockClear();
+});
+
+describe("createNovelExtension", () => {
+  it("registers all novel slash commands", async () => {
+    const pi = await mount(tempLab());
+    for (const name of [
+      "nstatus",
+      "next",
+      "run-all",
+      "draft-next",
+      "draft-all",
+      "merge-chapters",
+      "rewrite-draft",
+      "draft-bad",
+    ]) {
+      expect(pi.commands.has(name)).toBe(true);
+    }
+  });
+
+  it("/nstatus sets status widget and notifies", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("nstatus")!.handler("", ctx.asCtx());
+    expect(ctx.ui.setWidget).toHaveBeenCalledWith(
+      "novel-status",
+      expect.any(Array),
+      { placement: "aboveEditor" },
+    );
+    expect(ctx.ui.notify).toHaveBeenCalledWith("已更新 novel 状态", "info");
+  });
+
+  it("/next refuses when agent is busy", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx({ idle: false });
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Agent 忙碌中，稍后再 /next", "warning");
+    expect(pi.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("/next notifies when all todos are done", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [x] S1: step1\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(ctx.ui.notify).toHaveBeenCalledWith("全部完成。", "info");
+    expect(pi.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("/next does not markDone when gate fails", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx({ waitForIdle: async () => {} });
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith("门禁失败：S1", "error");
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
+    expect(pi.setLabel).not.toHaveBeenCalled();
+  });
+
+  it("/next marks done and labels leaf when gate passes", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx({
+      waitForIdle: async () => {
+        writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n主角要赢。\n");
+      },
+    });
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [x] S1:");
+    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "S1-ok");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("S1 完成", "info");
+    expect(ctx.ui.setWidget).toHaveBeenCalledWith(
+      "novel-status",
+      expect.any(Array),
+      { placement: "aboveEditor" },
+    );
+  });
+
+  it("/draft-next fails without Step9", async () => {
+    const lab = tempLab();
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("draft-next")!.handler("", ctx.asCtx());
+    expect(ctx.ui.notify).toHaveBeenCalledWith("缺合格 Step9 场景计划，无法续写。", "error");
+    expect(pi.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("/draft-next succeeds for the next missing scene", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [x] S10: drafts\n");
+    writeRel(lab, "novel/step-09-scene-plans.md", step9Plans());
+    writeRel(lab, "novel/draft/scene-01.md", draftBody(1));
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx({
+      waitForIdle: async () => {
+        writeRel(lab, "novel/draft/scene-02.md", draftBody(2));
+      },
+    });
+    await pi.commands.get("draft-next")!.handler("", ctx.asCtx());
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "D2-ok");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("场景2 完成", "info");
+  });
+
+  it("/merge-chapters rejects bad mode args", async () => {
+    const lab = tempLab();
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("merge-chapters")!.handler("foo", ctx.asCtx());
+    expect(ctx.ui.notify).toHaveBeenCalledWith("用法：/merge-chapters [complete|partial]", "warning");
+    expect(ctx.ui.setWidget).not.toHaveBeenCalled();
+  });
+
+  it("/merge-chapters complete writes chapter and labels", async () => {
+    const lab = tempLab();
+    writeRel(
+      lab,
+      "novel/step-08-scene-list.md",
+      step8Table([
+        [1, 1],
+        [2, 1],
+        [3, 2],
+        [4, 2],
+        [5, 3],
+        [6, 3],
+        [7, 3],
+        [8, 3],
+      ]),
+    );
+    writeRel(lab, "novel/draft/scene-01.md", draftBody(1));
+    writeRel(lab, "novel/draft/scene-02.md", draftBody(2));
+    writeRel(lab, "novel/draft/scene-03.md", draftBody(3));
+
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("merge-chapters")!.handler("complete", ctx.asCtx());
+
+    expect(ctx.ui.setWidget).toHaveBeenCalledWith(
+      "novel-merge",
+      expect.any(Array),
+      { placement: "aboveEditor" },
+    );
+    expect(fs.existsSync(path.join(lab, "novel/chapters/chapter-01.md"))).toBe(true);
+    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "chapters-complete");
+  });
+
+  it("before_agent_start injects todo and wiki index", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S3: characters\n");
+    writeRel(lab, "wiki/index.md", "## 索引\n[[甲]]\n");
+    const pi = await mount(lab);
+    const handlers = pi.eventHandlers.get("before_agent_start");
+    expect(handlers?.length).toBe(1);
+    const result = await handlers![0]({} as never, {} as never);
+    const content = (result as { message?: { content?: string } } | void)?.message?.content ?? "";
+    expect(content).toContain("编排注入");
+    expect(content).toContain("S3");
+    expect(content).toContain("[[甲]]");
+  });
+
+  it("/next W1 without Step8–10 does not call worldbook", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] W1: ingest\n");
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(ctx.ui.notify).toHaveBeenCalledWith("缺 Step8–10，无法 ingest。", "error");
+    expect(runWorldbookSubagent).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] W1:");
+  });
+});

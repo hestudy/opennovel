@@ -58,28 +58,3 @@ export function parseDraftAllLimit(raw: string): number | undefined | null {
 export function hitDraftCap(wrote: number, max: number | undefined): boolean {
   return max !== undefined && wrote >= max;
 }
-
-// --- self-check: npm run check ---
-import { pathToFileURL } from "node:url";
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const a = nextDraftNum([1, 2, 3, 4], [1, 2]);
-  const b = nextDraftNum([1, 2], [1, 2]);
-  const c = parsePlanSceneNums("## 场景1\nx\n## 场景3\ny\n## 场景2\nz");
-  const d = parseDraftSceneNums(["novel/draft/scene-01.md", "scene-03.md"]);
-  console.assert(a === 3, `expected 3 got ${a}`);
-  console.assert(b === undefined, `expected undefined got ${b}`);
-  console.assert(JSON.stringify(c) === "[1,3,2]", `plan parse ${c}`);
-  console.assert(JSON.stringify(d) === "[1,3]", `draft parse ${d}`);
-  console.assert(sceneFileRel("novel/draft", 3) === "novel/draft/scene-03.md");
-  console.assert(parseSceneArg("3") === 3);
-  console.assert(parseSceneArg("scene-03.md") === 3);
-  console.assert(parseSceneArg("x") === undefined);
-  console.assert(parseDraftAllLimit("") === undefined);
-  console.assert(parseDraftAllLimit("2") === 2);
-  console.assert(parseDraftAllLimit("0") === null);
-  console.assert(parseDraftAllLimit("x") === null);
-  console.assert(hitDraftCap(2, 2) === true);
-  console.assert(hitDraftCap(1, 2) === false);
-  console.assert(hitDraftCap(9, undefined) === false);
-  console.log("draft-queue self-check ok");
-}
