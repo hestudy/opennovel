@@ -71,6 +71,13 @@ describe("createPipeline", () => {
     writeRel(lab, "materials/setting/ref.md", validMat);
     expect(P.verify("P1")).toBe(false);
 
+    writeRel(
+      lab,
+      "inspiration/ideas/spark.md",
+      "# " + "长标题无正文不足以过门".repeat(5) + "\n",
+    );
+    expect(P.verify("P1")).toBe(false);
+
     writeRel(lab, "inspiration/ideas/spark.md", validIdea);
     expect(P.verify("P1")).toBe(true);
   });

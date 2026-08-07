@@ -38,10 +38,13 @@ function listMd(labRoot: string, dirRel: string): string[] {
     .map((f) => `${dirRel}/${f}`.replace(/\\/g, "/"));
 }
 
-/** Valid formal entry: `#` title + body length ≥ ENTRY_MIN_LEN */
+/** Valid formal entry: `#` 标题行 + 非空正文，且全文 ≥ ENTRY_MIN_LEN */
 export function isValidEntry(text: string): boolean {
   const t = text.trim();
-  return t.startsWith("#") && t.length >= ENTRY_MIN_LEN;
+  if (!t.startsWith("#") || t.length < ENTRY_MIN_LEN) return false;
+  const nl = t.indexOf("\n");
+  if (nl < 0) return false;
+  return t.slice(nl + 1).trim().length > 0;
 }
 
 export function listFormalInspiration(labRoot: string): string[] {
