@@ -161,4 +161,26 @@ describe("createPipeline", () => {
     const lines = createPipeline(lab).statusLines();
     expect(lines.some((l) => l.includes("-- novel/step-01-one-sentence.md"))).toBe(true);
   });
+
+  it("statusSummary shows next id, todo progress, and draft counts", () => {
+    const lab = tempLab();
+    writeRel(
+      lab,
+      "TODO.md",
+      "- [x] S1: step1\n- [ ] S2: step2\n- [ ] S3: step3\n",
+    );
+    writeRel(
+      lab,
+      "novel/step-09-scene-plans.md",
+      "## 场景1\nplan\n\n## 场景2\nplan\n\n## 场景3\nplan\n",
+    );
+    writeRel(lab, "novel/draft/scene-01.md", "# 初稿\n" + "字".repeat(400));
+    expect(createPipeline(lab).statusSummary()).toBe("下一 S2 · todo 1/3 · draft 1/3");
+  });
+
+  it("statusSummary reports all done when no open todos", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [x] S1: step1\n- [x] S2: step2\n");
+    expect(createPipeline(lab).statusSummary()).toBe("全部完成 · todo 2/2 · draft 0/0");
+  });
 });

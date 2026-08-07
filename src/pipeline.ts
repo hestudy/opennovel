@@ -20,7 +20,7 @@ import {
   parseSceneArg,
   sceneFileRel,
 } from "./draft-queue.js";
-import { formatList, markDone, nextOpen } from "./todo-file.js";
+import { formatList, loadTodos, markDone, nextOpen } from "./todo-file.js";
 
 export type { MergeMode };
 export { parseMergeMode, parseDraftAllLimit, parseSceneArg, hitDraftCap, nextDraftNum, sceneFileRel };
@@ -347,6 +347,16 @@ function verify(id: string): boolean {
   return false;
 }
 
+  function statusSummary(): string {
+    const { items } = loadTodos(todoPath);
+    const done = items.filter((t) => t.done).length;
+    const next = nextOpen(todoPath);
+    const head = next ? `下一 ${next.id}` : "全部完成";
+    const have = haveDraftNums().length;
+    const planned = plannedNums().length;
+    return `${head} · todo ${done}/${items.length} · draft ${have}/${planned}`;
+  }
+
   function statusLines(): string[] {
     const sheets = listCharacterSheets();
     const synopses = listMd(synopsesDirRel);
@@ -426,6 +436,7 @@ function verify(id: string): boolean {
     INDEX_MAX,
     wikiIndexRel,
     INGEST,
+    statusSummary,
     statusLines,
     nextOpen: () => nextOpen(todoPath),
     markDone: (id: string) => markDone(todoPath, id),

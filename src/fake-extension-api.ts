@@ -7,6 +7,7 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionHandler,
+  ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 
 export type FakeCommand = {
@@ -15,13 +16,22 @@ export type FakeCommand = {
   handler: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
 };
 
+export type FakeTool = {
+  name: string;
+  definition: ToolDefinition;
+  execute: ToolDefinition["execute"];
+};
+
 export type FakePi = {
   commands: Map<string, FakeCommand>;
+  tools: Map<string, FakeTool>;
   eventHandlers: Map<string, ExtensionHandler<unknown, unknown>[]>;
   sendUserMessage: Mock;
+  sendMessage: Mock;
   setLabel: Mock;
   on: Mock;
   registerCommand: Mock;
+  registerTool: Mock;
   asApi(): ExtensionAPI;
 };
 
@@ -35,6 +45,7 @@ export type FakeCmdCtx = {
   ui: {
     notify: Mock;
     setWidget: Mock;
+    setStatus: Mock;
   };
   isIdle: Mock;
   waitForIdle: Mock;
@@ -46,9 +57,11 @@ export type FakeCmdCtx = {
 
 export function createFakePi(): FakePi {
   const commands = new Map<string, FakeCommand>();
+  const tools = new Map<string, FakeTool>();
   const eventHandlers = new Map<string, ExtensionHandler<unknown, unknown>[]>();
 
   const sendUserMessage = vi.fn();
+  const sendMessage = vi.fn();
   const setLabel = vi.fn();
 
   const on = vi.fn((event: string, handler: ExtensionHandler<unknown, unknown>) => {
@@ -61,18 +74,31 @@ export function createFakePi(): FakePi {
     commands.set(name, options);
   });
 
+  const registerTool = vi.fn((definition: ToolDefinition) => {
+    tools.set(definition.name, {
+      name: definition.name,
+      definition,
+      execute: definition.execute.bind(definition),
+    });
+  });
+
   return {
     commands,
+    tools,
     eventHandlers,
     sendUserMessage,
+    sendMessage,
     setLabel,
     on,
     registerCommand,
+    registerTool,
     asApi() {
       return {
         on,
         registerCommand,
+        registerTool,
         sendUserMessage,
+        sendMessage,
         setLabel,
       } as unknown as ExtensionAPI;
     },
@@ -87,6 +113,7 @@ export function createFakeCmdCtx(opts: FakeCmdCtxOptions = {}): FakeCmdCtx {
   const ui = {
     notify: vi.fn(),
     setWidget: vi.fn(),
+    setStatus: vi.fn(),
   };
   const isIdle = vi.fn(() => idle);
   const waitForIdleMock = vi.fn(waitForIdle);

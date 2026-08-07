@@ -1,16 +1,26 @@
 /**
- * Novel TUI extension: inject wiki/todo + register pipeline slash commands.
+ * Novel TUI extension: inject wiki/todo + register pipeline slash commands + novel_pipeline tool.
  */
 import * as fs from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import {
-  createPipeline,
   hitDraftCap,
   parseDraftAllLimit,
   parseMergeMode,
   parseSceneArg,
+  createPipeline,
 } from "./pipeline.js";
+import {
+  markWriting,
+  planDraftNext,
+  planNext,
+  settlePending,
+  shouldBlockPipelineTool,
+  shouldSettle,
+  type Pending,
+} from "./orchestrator.js";
 import { formatList } from "./todo-file.js";
 import { runWorldbookSubagent } from "./worldbook.js";
 
@@ -19,14 +29,81 @@ function labelLeaf(pi: ExtensionAPI, ctx: { sessionManager: { getLeafId(): strin
   if (id) pi.setLabel(id, name);
 }
 
+function toolText(text: string) {
+  return { content: [{ type: "text" as const, text }], details: undefined };
+}
+
 export function createNovelExtension(labRoot: string) {
   const P = createPipeline(labRoot);
 
   return function novelExtension(pi: ExtensionAPI) {
+    let statusExpanded = false;
+    let pending: Pending | null = null;
+    let pipelineTurnInjected = false;
+
+    const refreshFooter = (ctx: { ui: { setStatus(id: string, text: string | undefined): void } }) => {
+      ctx.ui.setStatus("novel", P.statusSummary());
+    };
+
+    const refreshPanel = (ctx: { ui: ExtensionCommandContext["ui"] }) => {
+      if (!statusExpanded) return;
+      ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
+    };
+
+    const refreshStatus = (ctx: { ui: ExtensionCommandContext["ui"] }) => {
+      refreshFooter(ctx);
+      refreshPanel(ctx);
+    };
+
+    const finishSettle = (
+      ctx: { ui: ExtensionCommandContext["ui"]; sessionManager: ExtensionCommandContext["sessionManager"] },
+      result: ReturnType<typeof settlePending>,
+    ) => {
+      if (result.ok) {
+        labelLeaf(pi, ctx, result.label);
+        ctx.ui.notify(result.message, "info");
+      } else {
+        ctx.ui.notify(result.message, "error");
+        pi.sendMessage(
+          {
+            customType: "novel-gate-fail",
+            content: `${result.message}。请用人话向用户说明缺什么，并建议下一步（不要改 TODO.md）。`,
+            display: true,
+          },
+          { deliverAs: "followUp", triggerTurn: true },
+        );
+      }
+      refreshStatus(ctx);
+    };
+
+    const runW1Sync = async (
+      ctx: { ui: ExtensionCommandContext["ui"]; sessionManager: ExtensionCommandContext["sessionManager"] },
+    ) => {
+      if (!P.step10Ok() || !P.step9Ok() || !P.step8Ok()) {
+        ctx.ui.notify("缺 Step8–10，无法 ingest。", "error");
+        return false;
+      }
+      await runWorldbookSubagent(labRoot, P.INGEST);
+      finishSettle(ctx, settlePending(P, { action: "next", id: "W1", phase: "writing" }));
+      return true;
+    };
+
+    pi.on("session_start", async (_event, ctx) => {
+      refreshFooter(ctx);
+    });
+
     pi.on("before_agent_start", async () => {
+      if (pending?.phase === "queued") {
+        pending = markWriting(pending);
+        pipelineTurnInjected = true;
+      }
+
       const parts: string[] = ["## 编排注入", "", "### TODO", formatList(P.todoPath)];
       const next = P.nextOpen();
       parts.push(next ? `\n推进：**${next.id}**` : "\n全部完成。");
+      if (pipelineTurnInjected) {
+        parts.push("", "### pipeline-turn", "本回合为编排写作回合：禁止调用 novel_pipeline。写完产物即可。");
+      }
 
       const indexPath = path.join(labRoot, P.wikiIndexRel);
       if (fs.existsSync(indexPath)) {
@@ -44,11 +121,67 @@ export function createNovelExtension(labRoot: string) {
       };
     });
 
+    pi.on("agent_settled", async (_event, ctx) => {
+      if (!shouldSettle(pending)) return;
+      const current = pending;
+      pending = null;
+      pipelineTurnInjected = false;
+      if (!current) return;
+      finishSettle(ctx, settlePending(P, current));
+    });
+
+    pi.registerTool({
+      name: "novel_pipeline",
+      label: "Novel pipeline",
+      description:
+        "Trigger one novel orchestration step when the user clearly asks to advance the pipeline or write the next draft scene. Actions: next (one TODO stage), draft_next (one missing draft scene). Do not call for vague continue/chat.",
+      promptGuidelines: [
+        "Use novel_pipeline only when the user clearly asks to advance a stage or write the next draft scene.",
+        "Do not call novel_pipeline for vague phrases like 继续/下一步 without a clear target; ask first.",
+        "Do not call novel_pipeline during a pipeline-turn writing round.",
+      ],
+      parameters: Type.Object({
+        action: Type.Union([Type.Literal("next"), Type.Literal("draft_next")], {
+          description: "next = one TODO stage; draft_next = one draft scene",
+        }),
+      }),
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        if (shouldBlockPipelineTool(pending, pipelineTurnInjected)) {
+          return toolText("当前是编排写作回合，禁止再次调用 novel_pipeline。");
+        }
+        if (pending) {
+          return toolText("已有待结算的编排步骤，请等待完成后再调用。");
+        }
+
+        const plan = params.action === "next" ? planNext(P) : planDraftNext(P);
+        if (plan.kind === "done" || plan.kind === "error") {
+          return toolText(plan.message);
+        }
+        if (plan.kind === "w1-sync") {
+          await runW1Sync(ctx);
+          return toolText("已执行 W1 worldbook ingest（见门禁结果通知）。");
+        }
+
+        pending = plan.pending;
+        pi.sendUserMessage(plan.prompt, { deliverAs: "followUp" });
+        const label =
+          plan.pending.action === "next" ? plan.pending.id : `场景${plan.pending.n}`;
+        return toolText(`已排队编排写作：${label}。本回合结束后自动开写，完成后由门禁勾选。`);
+      },
+    });
+
     pi.registerCommand("nstatus", {
-      description: "小说流水线状态（widget）",
+      description: "展开/收起完整状态（footer 常驻一行摘要）",
       handler: async (_args, ctx) => {
-        ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
-        ctx.ui.notify("已更新 novel 状态", "info");
+        statusExpanded = !statusExpanded;
+        if (statusExpanded) {
+          ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
+          ctx.ui.notify("已展开 novel 状态", "info");
+        } else {
+          ctx.ui.setWidget("novel-status", undefined);
+          ctx.ui.notify("已收起 novel 状态", "info");
+        }
+        refreshFooter(ctx);
       },
     });
 
@@ -59,37 +192,26 @@ export function createNovelExtension(labRoot: string) {
           ctx.ui.notify("Agent 忙碌中，稍后再 /next", "warning");
           return;
         }
-        const next = P.nextOpen();
-        if (!next) {
-          ctx.ui.notify("全部完成。", "info");
+        const plan = planNext(P);
+        if (plan.kind === "done") {
+          ctx.ui.notify(plan.message, "info");
+          refreshStatus(ctx);
           return;
         }
-        ctx.ui.notify(`>>> ${next.id}`, "info");
-
-        if (next.id === "W1") {
-          if (!P.step10Ok() || !P.step9Ok() || !P.step8Ok()) {
-            ctx.ui.notify("缺 Step8–10，无法 ingest。", "error");
-            return;
-          }
-          await runWorldbookSubagent(labRoot, P.INGEST);
-        } else {
-          const prompt = P.promptFor(next.id);
-          if (!prompt) {
-            ctx.ui.notify(`未知任务 ${next.id}`, "error");
-            return;
-          }
-          pi.sendUserMessage(prompt);
-          await ctx.waitForIdle();
-        }
-
-        if (!P.verify(next.id)) {
-          ctx.ui.notify(`门禁失败：${next.id}`, "error");
+        if (plan.kind === "error") {
+          ctx.ui.notify(plan.message, "error");
           return;
         }
-        P.markDone(next.id);
-        labelLeaf(pi, ctx, `${next.id}-ok`);
-        ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
-        ctx.ui.notify(`${next.id} 完成`, "info");
+        if (plan.kind === "w1-sync") {
+          ctx.ui.notify(">>> W1", "info");
+          await runW1Sync(ctx);
+          return;
+        }
+        if (plan.pending.action !== "next") return;
+        ctx.ui.notify(`>>> ${plan.pending.id}`, "info");
+        pi.sendUserMessage(plan.prompt);
+        await ctx.waitForIdle();
+        finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });
 
@@ -101,35 +223,31 @@ export function createNovelExtension(labRoot: string) {
           return;
         }
         while (true) {
-          const next = P.nextOpen();
-          if (!next) {
-            ctx.ui.notify("全部完成。", "info");
+          const plan = planNext(P);
+          if (plan.kind === "done") {
+            ctx.ui.notify(plan.message, "info");
             break;
           }
-          // reuse next command logic via one step
-          if (next.id === "W1") {
-            if (!P.step10Ok() || !P.step9Ok() || !P.step8Ok()) {
-              ctx.ui.notify("缺 Step8–10，无法 ingest。", "error");
-              break;
-            }
-            await runWorldbookSubagent(labRoot, P.INGEST);
-          } else {
-            const prompt = P.promptFor(next.id);
-            if (!prompt) {
-              ctx.ui.notify(`未知任务 ${next.id}`, "error");
-              break;
-            }
-            pi.sendUserMessage(prompt);
-            await ctx.waitForIdle();
-          }
-          if (!P.verify(next.id)) {
-            ctx.ui.notify(`门禁失败：${next.id}`, "error");
+          if (plan.kind === "error") {
+            ctx.ui.notify(plan.message, "error");
             break;
           }
-          P.markDone(next.id);
-          labelLeaf(pi, ctx, `${next.id}-ok`);
+          if (plan.kind === "w1-sync") {
+            const ok = await runW1Sync(ctx);
+            if (!ok) break;
+            continue;
+          }
+          pi.sendUserMessage(plan.prompt);
+          await ctx.waitForIdle();
+          const settled = settlePending(P, { ...plan.pending, phase: "writing" });
+          if (!settled.ok) {
+            finishSettle(ctx, settled);
+            break;
+          }
+          labelLeaf(pi, ctx, settled.label);
+          ctx.ui.notify(settled.message, "info");
         }
-        ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
+        refreshStatus(ctx);
       },
     });
 
@@ -140,21 +258,20 @@ export function createNovelExtension(labRoot: string) {
           ctx.ui.notify("Agent 忙碌中", "warning");
           return;
         }
-        const pick = P.pickDraftNext();
-        if (pick.kind !== "run") {
-          ctx.ui.notify(pick.msg, pick.kind === "fail" ? "error" : "info");
+        const plan = planDraftNext(P);
+        if (plan.kind === "done") {
+          ctx.ui.notify(plan.message, "info");
           return;
         }
-        ctx.ui.notify(`draft-next: 场景${pick.n}`, "info");
-        pi.sendUserMessage(pick.prompt);
+        if (plan.kind === "error") {
+          ctx.ui.notify(plan.message, "error");
+          return;
+        }
+        if (plan.kind !== "followUp" || plan.pending.action !== "draft_next") return;
+        ctx.ui.notify(`draft-next: 场景${plan.pending.n}`, "info");
+        pi.sendUserMessage(plan.prompt);
         await ctx.waitForIdle();
-        if (!P.draftSceneOk(pick.n)) {
-          ctx.ui.notify(`门禁失败：场景${pick.n}`, "error");
-          return;
-        }
-        labelLeaf(pi, ctx, `D${pick.n}-ok`);
-        ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
-        ctx.ui.notify(`场景${pick.n} 完成`, "info");
+        finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });
 
@@ -181,25 +298,30 @@ export function createNovelExtension(labRoot: string) {
             ctx.ui.notify(`已达本轮上限 ${max}`, "info");
             break;
           }
-          const pick = P.pickDraftNext();
-          if (pick.kind === "done") {
-            ctx.ui.notify(wrote === 0 ? "无需续写" : `完成，本轮 ${wrote} 场`, "info");
+          const plan = planDraftNext(P);
+          if (plan.kind === "done") {
+            ctx.ui.notify(wrote === 0 ? plan.message : `完成，本轮 ${wrote} 场`, "info");
             break;
           }
-          if (pick.kind === "fail") {
-            ctx.ui.notify(pick.msg, "error");
+          if (plan.kind === "error") {
+            ctx.ui.notify(plan.message, "error");
             break;
           }
-          pi.sendUserMessage(pick.prompt);
+          if (plan.kind !== "followUp" || plan.pending.action !== "draft_next") break;
+          pi.sendUserMessage(plan.prompt);
           await ctx.waitForIdle();
-          if (!P.draftSceneOk(pick.n)) {
-            ctx.ui.notify(`门禁失败：场景${pick.n}（已写 ${wrote}）`, "error");
+          const settled = settlePending(P, { ...plan.pending, phase: "writing" });
+          if (!settled.ok) {
+            finishSettle(ctx, {
+              ok: false,
+              message: `${settled.message}（已写 ${wrote}）`,
+            });
             break;
           }
-          labelLeaf(pi, ctx, `D${pick.n}-ok`);
+          labelLeaf(pi, ctx, settled.label);
           wrote++;
         }
-        ctx.ui.setWidget("novel-status", P.statusLines(), { placement: "aboveEditor" });
+        refreshStatus(ctx);
       },
     });
 
