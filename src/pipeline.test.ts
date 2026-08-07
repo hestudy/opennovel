@@ -62,65 +62,63 @@ describe("createPipeline", () => {
   const validMat =
     "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
 
-  it("verify P1 needs ≥1 valid inspiration and ≥1 valid material", () => {
+  const validOverview =
+    "# 笔记总览\n## 故事核\n黑箱邮差被追杀却不知信中内容。\n## 文风锚点\n冷静短句。\n## 不可妥协设定\n信未拆封前无人知晓内容。\n";
+
+  it("verify P1 needs overview + ≥1 valid idea + ≥1 valid material", () => {
     const lab = tempLab();
     const P = createPipeline(lab);
     expect(P.verify("P1")).toBe(false);
 
-    writeRel(lab, "inspiration/ideas/spark.md", "# 灵感\n太短\n");
-    writeRel(lab, "materials/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", "# 灵感\n太短\n");
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     expect(P.verify("P1")).toBe(false);
 
     writeRel(
       lab,
-      "inspiration/ideas/spark.md",
+      "notes/ideas/spark.md",
       "# " + "长标题无正文不足以过门".repeat(5) + "\n",
     );
     expect(P.verify("P1")).toBe(false);
 
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
     expect(P.verify("P1")).toBe(true);
+
+    // missing overview fails even with valid idea+material
+    fs.unlinkSync(path.join(lab, "notes/overview.md"));
+    expect(P.verify("P1")).toBe(false);
   });
 
-  it("acceptNote moves inbox to formal and refreshes index", () => {
+  it("refreshIndexes rebuilds notes index from formal entries", () => {
     const lab = tempLab();
     const P = createPipeline(lab);
-    writeRel(lab, "inspiration/_inbox/spark.md", validIdea);
-    const r = P.acceptNote("inspiration/_inbox/spark.md");
-    expect(r).toEqual({
-      ok: true,
-      from: "inspiration/_inbox/spark.md",
-      to: "inspiration/ideas/spark.md",
-    });
-    expect(fs.existsSync(path.join(lab, "inspiration/ideas/spark.md"))).toBe(true);
-    expect(fs.existsSync(path.join(lab, "inspiration/_inbox/spark.md"))).toBe(false);
-    expect(fs.readFileSync(path.join(lab, "inspiration/index.md"), "utf8")).toContain(
-      "inspiration/ideas/spark.md",
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    P.refreshNotesIndex();
+    expect(fs.readFileSync(path.join(lab, "notes/index.md"), "utf8")).toContain(
+      "notes/ideas/spark.md",
     );
   });
 
-  it("acceptNote moves material inbox by category", () => {
+  it("promptFor P1 mentions direct write to notes and overview", () => {
     const lab = tempLab();
-    const P = createPipeline(lab);
-    writeRel(
-      lab,
-      "materials/_inbox/style/voice.md",
-      "# 文风\n冷静短句，少形容词，对话带刺，少用心理独白堆砌情绪。\n",
-    );
-    const r = P.acceptNote("materials/_inbox/style/voice.md");
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.to).toBe("materials/style/voice.md");
+    const prompt = createPipeline(lab).promptFor("P1");
+    expect(prompt).toContain("P1");
+    expect(prompt).toContain("notes/ideas");
+    expect(prompt).toContain("notes/overview.md");
+    expect(prompt).not.toContain("/accept-note");
+    expect(prompt).not.toContain("_inbox");
   });
 
   it("pickInspireStart refuses finalized step-01 and accepts draft/missing", () => {
     const lab = tempLab();
     const P = createPipeline(lab);
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
 
-    expect(P.pickInspireStart("inspiration/ideas/spark.md").kind).toBe("run");
+    expect(P.pickInspireStart("notes/ideas/spark.md").kind).toBe("run");
 
     writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n定稿一句。\n");
-    const blocked = P.pickInspireStart("inspiration/ideas/spark.md");
+    const blocked = P.pickInspireStart("notes/ideas/spark.md");
     expect(blocked.kind).toBe("fail");
     if (blocked.kind === "fail") expect(blocked.msg).toMatch(/定稿/);
 
@@ -129,21 +127,37 @@ describe("createPipeline", () => {
       "novel/step-01-one-sentence.md",
       "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n旧草稿。\n",
     );
-    const again = P.pickInspireStart("inspiration/ideas/spark.md");
+    const again = P.pickInspireStart("notes/ideas/spark.md");
     expect(again.kind).toBe("run");
     if (again.kind === "run") {
-      expect(again.prompt).toContain("inspiration/ideas/spark.md");
+      expect(again.prompt).toContain("notes/ideas/spark.md");
       expect(again.prompt).toContain("<!-- novel-draft -->");
       expect(again.prompt).toContain("novel/step-01-one-sentence.md");
+      expect(again.prompt).toContain("notes/overview.md");
     }
   });
 
-  it("promptFor P1 mentions inbox and accept-note", () => {
+  it("promptFor S1 and INGEST point at notes index/overview", () => {
     const lab = tempLab();
-    const prompt = createPipeline(lab).promptFor("P1");
-    expect(prompt).toContain("P1");
-    expect(prompt).toContain("_inbox");
-    expect(prompt).toContain("/accept-note");
+    const P = createPipeline(lab);
+    const s1 = P.promptFor("S1") ?? "";
+    expect(s1).toContain("notes/index.md");
+    expect(s1).toContain("notes/overview.md");
+    expect(P.INGEST).toContain("notes/");
+    expect(P.INGEST).not.toContain("materials/");
+  });
+
+  it("statusLines reports notes idea/material counts", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: notes\n");
+    const P = createPipeline(lab);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
+    const line = P.statusLines().find((l) => l.includes("P1") && l.includes("OK"));
+    expect(line).toMatch(/notes/);
+    expect(line).toMatch(/ideas\(1\)/);
+    expect(line).toMatch(/materials\(1\)/);
   });
 
   it("verify S1 fails without step1 file and passes when present", () => {

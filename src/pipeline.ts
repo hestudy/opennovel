@@ -22,14 +22,15 @@ import {
 } from "./draft-queue.js";
 import { formatList, loadTodos, markDone, nextOpen } from "./todo-file.js";
 import {
-  acceptNote,
-  INSPIRATION_INDEX_REL,
   listFormalInspiration,
   listFormalMaterials,
-  MATERIALS_INDEX_REL,
+  NOTES_INDEX_REL,
+  NOTES_OVERVIEW_REL,
+  NOTES_ROOT,
   p1Ok,
   pickInspireStart,
   promptForP1,
+  refreshIndexes,
   STEP1_REL,
 } from "./prewrite.js";
 
@@ -199,7 +200,7 @@ const INGEST = [
   `read ${step1Rel}、${step2Rel}、${step4Rel}、${step6Rel}、${step8Rel}`,
   `skim ${step9Rel}；ls ${draftDirRel}/（初稿只记文件列表，勿全文抄入 wiki）`,
   `ls/read ${charactersDirRel}/、${synopsesDirRel}/、${biblesDirRel}/ 下所有 md`,
-  `可选 skim ${MATERIALS_INDEX_REL} 与相关 materials/ 条目作参考；写入 wiki 的须是书内 canon，禁止把素材原文整份搬进 wiki`,
+  `可选 skim ${NOTES_INDEX_REL} / ${NOTES_OVERVIEW_REL} 与相关 ${NOTES_ROOT}/ 条目作参考；写入 wiki 的须是书内 canon，禁止把笔记原文整份搬进 wiki`,
   "更新 wiki/overview.md；为每个主要角色建/更新 wiki/entities/*.md",
   "更新 wiki/index.md，追加 wiki/log.md",
   "禁止改 novel/；最后列改动文件",
@@ -321,7 +322,7 @@ function promptFor(id: string): string | undefined {
     case "S1":
       return [
         `写雪花 Step1 到 ${step1Rel}（write+read）。标题：# Step 1 · 一句话摘要`,
-        `可先 skim ${INSPIRATION_INDEX_REL} / ${MATERIALS_INDEX_REL}；按需 read 相关条目，勿全量抄入。`,
+        `可先 skim ${NOTES_INDEX_REL} / ${NOTES_OVERVIEW_REL}；按需 read 相关 ${NOTES_ROOT}/ 条目，勿全量抄入。`,
       ].join("\n");
     case "S2":
       return `先 read ${step1Rel}，写 Step2 五句结构到 ${step2Rel}（write+read）`;
@@ -381,7 +382,9 @@ function verify(id: string): boolean {
     const insp = listFormalInspiration(labRoot);
     const mats = listFormalMaterials(labRoot);
     const lines: string[] = ["状态:", formatList(todoPath)];
-    lines.push(`  ${p1Ok(labRoot) ? "OK" : "--"} P1 inspiration(${insp.length}) materials(${mats.length})`);
+    lines.push(
+      `  ${p1Ok(labRoot) ? "OK" : "--"} P1 notes ideas(${insp.length}) materials(${mats.length})`,
+    );
     lines.push(`  ${exists(step1Rel) ? "OK" : "--"} ${step1Rel}`);
     lines.push(`  ${exists(step2Rel) ? "OK" : "--"} ${step2Rel}`);
     lines.push(`  ${sheets.length >= 2 ? "OK" : "--"} ${charactersDirRel}/ (${sheets.length} md)`);
@@ -456,6 +459,8 @@ function verify(id: string): boolean {
     draftDirRel,
     INDEX_MAX,
     wikiIndexRel,
+    notesIndexRel: NOTES_INDEX_REL,
+    notesOverviewRel: NOTES_OVERVIEW_REL,
     INGEST,
     statusSummary,
     statusLines,
@@ -465,7 +470,7 @@ function verify(id: string): boolean {
     verify,
     pickDraftNext,
     pickInspireStart: (rel: string) => pickInspireStart(labRoot, rel),
-    acceptNote: (rel: string) => acceptNote(labRoot, rel),
+    refreshNotesIndex: () => refreshIndexes(labRoot),
     draftSceneOk,
     promptDraftBad,
     promptRewriteDraft,

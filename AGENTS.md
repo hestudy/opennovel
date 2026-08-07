@@ -7,6 +7,6 @@
 - TDD：在约定 seam 上 red→green 竖切——`lab-paths` / `parseCli` / `orchestrator` / `draft-queue` / `chapter-merge` / `todo-file` / `createPipeline` / `createNovelExtension`
 - TUI/命令/tool 测假 `ExtensionAPI`（`src/fake-extension-api.ts` + `src/novel-ext.test.ts`）；不要自建终端模拟或真 `InteractiveMode` E2E；LLM 边界 mock `worldbook`
 - NL 触发：主笔 `novel_pipeline` tool → 两段式 followUp + 门禁结算；slash 仍同步；`TODO.md` 仅编排勾选
-- 产物：lab 下 `novel/`、`wiki/`、`inspiration/`、`materials/`；阶段清单 `TODO.md`（编排层勾选）
+- 产物：lab 下 `novel/`、`wiki/`、`notes/`；阶段清单 `TODO.md`（编排层勾选）
 - 会话树用内置 `/tree`，不要自造 readline
 - 中文沟通

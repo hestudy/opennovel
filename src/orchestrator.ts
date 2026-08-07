@@ -93,7 +93,7 @@ export function settlePending(P: Pipeline, pending: Pending): SettleResult {
       if (!P.verify("P1")) {
         return {
           ok: true,
-          message: "P1 未达标：请 /accept-note 入库后再 /next（或继续积累）",
+          message: "P1 未达标：请补齐 notes/overview 与 ideas/素材 后再 /next（或继续积累）",
           label: P1_PENDING_LABEL,
         };
       }

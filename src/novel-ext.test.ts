@@ -101,7 +101,6 @@ describe("createNovelExtension", () => {
       "merge-chapters",
       "rewrite-draft",
       "draft-bad",
-      "accept-note",
       "inspire-start",
     ]) {
       expect(pi.commands.has(name)).toBe(true);
@@ -274,10 +273,35 @@ describe("createNovelExtension", () => {
     expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "chapters-complete");
   });
 
-  it("before_agent_start injects todo and wiki index", async () => {
+  it("before_agent_start refreshes notes index from disk", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S3: characters\n");
+    writeRel(
+      lab,
+      "notes/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    const pi = await mount(lab);
+    const handlers = pi.eventHandlers.get("before_agent_start");
+    const result = await handlers![0]({} as never, {} as never);
+    const content = (result as { message?: { content?: string } } | void)?.message?.content ?? "";
+    expect(content).toContain("[[notes/ideas/spark.md]]");
+  });
+
+  it("before_agent_start injects todo, wiki index, and notes index/overview", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S3: characters\n");
     writeRel(lab, "wiki/index.md", "## 索引\n[[甲]]\n");
+    writeRel(
+      lab,
+      "notes/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    writeRel(
+      lab,
+      "notes/overview.md",
+      "# 笔记总览\n## 故事核\n黑箱邮差。\n## 文风锚点\n冷静。\n## 不可妥协设定\n信未拆封。\n",
+    );
     const pi = await mount(lab);
     const handlers = pi.eventHandlers.get("before_agent_start");
     expect(handlers?.length).toBe(1);
@@ -286,6 +310,10 @@ describe("createNovelExtension", () => {
     expect(content).toContain("编排注入");
     expect(content).toContain("S3");
     expect(content).toContain("[[甲]]");
+    expect(content).toContain("笔记索引");
+    expect(content).toContain("[[notes/ideas/spark.md]]");
+    expect(content).toContain("笔记总览");
+    expect(content).toContain("故事核");
   });
 
   it("/next W1 without Step8–10 does not call worldbook", async () => {
@@ -360,60 +388,19 @@ describe("createNovelExtension", () => {
     expect((again.content[0] as { text: string }).text).toMatch(/已排队/);
   });
 
-  it("/accept-note moves inbox file into formal ideas", async () => {
-    const lab = tempLab();
-    writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
-    writeRel(
-      lab,
-      "inspiration/_inbox/spark.md",
-      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
-    );
-    const pi = await mount(lab);
-    const ctx = createFakeCmdCtx();
-    await pi.commands.get("accept-note")!.handler("inspiration/_inbox/spark.md", ctx.asCtx());
-    expect(fs.existsSync(path.join(lab, "inspiration/ideas/spark.md"))).toBe(true);
-    expect(ctx.ui.notify).toHaveBeenCalledWith(
-      expect.stringContaining("已入库"),
-      "info",
-    );
-  });
-
-  it("/accept-note marks P1 done when both formal libs become ready", async () => {
-    const lab = tempLab();
-    writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
-    writeRel(
-      lab,
-      "inspiration/ideas/spark.md",
-      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
-    );
-    writeRel(
-      lab,
-      "materials/_inbox/setting/ref.md",
-      "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n",
-    );
-    const pi = await mount(lab);
-    const ctx = createFakeCmdCtx();
-    await pi.commands
-      .get("accept-note")!
-      .handler("materials/_inbox/setting/ref.md", ctx.asCtx());
-    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [x] P1:");
-    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "P1-ok");
-    expect(ctx.ui.notify).toHaveBeenCalledWith("P1 完成", "info");
-  });
+  const validIdea =
+    "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
+  const validMat =
+    "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
+  const validOverview =
+    "# 笔记总览\n## 故事核\n黑箱邮差被追杀却不知信中内容。\n## 文风锚点\n冷静短句。\n## 不可妥协设定\n信未拆封前无人知晓内容。\n";
 
   it("/next on ready P1 marks done without writing", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
-    writeRel(
-      lab,
-      "inspiration/ideas/spark.md",
-      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
-    );
-    writeRel(
-      lab,
-      "materials/setting/ref.md",
-      "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n",
-    );
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     const pi = await mount(lab);
     const ctx = createFakeCmdCtx();
     await pi.commands.get("next")!.handler("", ctx.asCtx());
@@ -425,11 +412,7 @@ describe("createNovelExtension", () => {
   it("/inspire-start writes via agent and does not mark S1", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
-    writeRel(
-      lab,
-      "inspiration/ideas/spark.md",
-      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
-    );
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
     const pi = await mount(lab);
     const ctx = beginTurn(pi, () => {
       writeRel(
@@ -438,7 +421,7 @@ describe("createNovelExtension", () => {
         "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n送信人被追杀。\n",
       );
     });
-    await pi.commands.get("inspire-start")!.handler("inspiration/ideas/spark.md", ctx.asCtx());
+    await pi.commands.get("inspire-start")!.handler("notes/ideas/spark.md", ctx.asCtx());
     expect(pi.sendUserMessage).toHaveBeenCalled();
     expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
     expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "inspire-start-ok");
@@ -448,9 +431,10 @@ describe("createNovelExtension", () => {
     );
   });
 
-  it("novel_pipeline inspire_start requires path", async () => {
+  it("novel_pipeline inspire_start requires path and documents notes/ideas", async () => {
     const pi = await mount(tempLab());
     const tool = pi.tools.get("novel_pipeline")!;
+    expect(tool.definition.description).toMatch(/notes\/ideas/);
     const ctx = createFakeCmdCtx();
     const result = await tool.execute(
       "t1",
@@ -459,19 +443,15 @@ describe("createNovelExtension", () => {
       undefined,
       ctx.asCtx(),
     );
-    expect((result.content[0] as { text: string }).text).toMatch(/path/);
+    expect((result.content[0] as { text: string }).text).toMatch(/notes\/ideas|path/);
   });
-
-  const validIdea =
-    "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
-  const validMat =
-    "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
 
   it("/run-all with P1 ready then empty S1 write fails at S1 not P1", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
-    writeRel(lab, "materials/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     const pi = await mount(lab);
     const ctx = beginTurn(pi);
     await pi.commands.get("run-all")!.handler("", ctx.asCtx());
@@ -496,8 +476,9 @@ describe("createNovelExtension", () => {
   it("/run-all when P1 already checked fails at S1 gate", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [x] P1: pre\n- [ ] S1: step1\n");
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
-    writeRel(lab, "materials/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     const pi = await mount(lab);
     const ctx = beginTurn(pi);
     await pi.commands.get("run-all")!.handler("", ctx.asCtx());

@@ -118,11 +118,11 @@ describe("orchestrator", () => {
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
     writeRel(
       lab,
-      "inspiration/ideas/spark.md",
+      "notes/ideas/spark.md",
       "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
     );
     const P = createPipeline(lab);
-    const plan = planInspireStart(P, "inspiration/ideas/spark.md");
+    const plan = planInspireStart(P, "notes/ideas/spark.md");
     expect(plan.kind).toBe("followUp");
     if (plan.kind !== "followUp") return;
     expect(plan.pending).toEqual({ action: "inspire_start", phase: "queued" });
@@ -137,17 +137,18 @@ describe("orchestrator", () => {
     "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
   const validMat =
     "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
+  const validOverview =
+    "# 笔记总览\n## 故事核\n黑箱邮差被追杀却不知信中内容。\n## 文风锚点\n冷静短句。\n## 不可妥协设定\n信未拆封前无人知晓内容。\n";
 
-  it("settlePending soft-succeeds P1 when only inbox is filled", () => {
+  it("settlePending soft-succeeds P1 when notes incomplete", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
-    writeRel(lab, "inspiration/_inbox/spark.md", validIdea);
-    writeRel(lab, "materials/_inbox/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
     const P = createPipeline(lab);
     const settled = settlePending(P, { action: "next", id: "P1", phase: "writing" });
     expect(settled).toEqual({
       ok: true,
-      message: "P1 未达标：请 /accept-note 入库后再 /next（或继续积累）",
+      message: "P1 未达标：请补齐 notes/overview 与 ideas/素材 后再 /next（或继续积累）",
       label: P1_PENDING_LABEL,
     });
     expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] P1:");
@@ -156,8 +157,9 @@ describe("orchestrator", () => {
   it("settlePending marks P1 done when formal libs are ready", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
-    writeRel(lab, "materials/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     const P = createPipeline(lab);
     const settled = settlePending(P, { action: "next", id: "P1", phase: "writing" });
     expect(settled).toEqual({ ok: true, message: "P1 完成", label: "P1-ok" });
@@ -167,8 +169,9 @@ describe("orchestrator", () => {
   it("planNext settle-now when P1 already verifies", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
-    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
-    writeRel(lab, "materials/setting/ref.md", validMat);
+    writeRel(lab, "notes/ideas/spark.md", validIdea);
+    writeRel(lab, "notes/setting/ref.md", validMat);
+    writeRel(lab, "notes/overview.md", validOverview);
     const plan = planNext(createPipeline(lab));
     expect(plan.kind).toBe("settle-now");
     if (plan.kind !== "settle-now") return;

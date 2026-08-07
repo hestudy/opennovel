@@ -43,7 +43,7 @@ describe("lab-paths", () => {
     expect(isLabReady(lab)).toBe(true);
   });
 
-  it("initLab writes TODO.md with P1/S1 and scaffolds novel/wiki/inspiration/materials", () => {
+  it("initLab writes TODO.md with P1/S1 and scaffolds novel/wiki/notes", () => {
     const lab = tempDir();
     initLab(lab, templateTodo);
     const todo = fs.readFileSync(path.join(lab, "TODO.md"), "utf8");
@@ -51,12 +51,17 @@ describe("lab-paths", () => {
     expect(todo).toContain("S1:");
     expect(fs.statSync(path.join(lab, "novel")).isDirectory()).toBe(true);
     expect(fs.statSync(path.join(lab, "wiki")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "inspiration/ideas")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "inspiration/_inbox")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "materials/setting")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "materials/style")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "materials/world")).isDirectory()).toBe(true);
-    expect(fs.statSync(path.join(lab, "materials/_inbox/setting")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "notes/ideas")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "notes/setting")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "notes/style")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "notes/world")).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(lab, "notes/_inbox"))).toBe(false);
+    expect(fs.existsSync(path.join(lab, "notes/index.md"))).toBe(true);
+    const overview = fs.readFileSync(path.join(lab, "notes/overview.md"), "utf8");
+    expect(overview).toContain("#");
+    expect(overview).toMatch(/故事核|文风|不可妥协/);
+    expect(fs.existsSync(path.join(lab, "inspiration"))).toBe(false);
+    expect(fs.existsSync(path.join(lab, "materials"))).toBe(false);
   });
 
   it("initLab refuses to overwrite existing TODO.md", () => {
