@@ -16,6 +16,8 @@ npm install
 npm start
 ```
 
+主笔运行时说明见 `prompts/writer.md`（由 `src/main.ts` 注入）；给编码 Agent 的工程约定见根目录 `AGENTS.md`。
+
 退出：输入 `/quit`，或空编辑器后按 `Ctrl+D`。  
 （Windows / Cursor 集成终端里 `Ctrl+C` 可能被宿主吞掉。）
 
