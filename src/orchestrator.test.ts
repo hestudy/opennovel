@@ -9,6 +9,7 @@ import {
   planDraftNext,
   planInspireStart,
   planNext,
+  P1_PENDING_LABEL,
   settlePending,
   shouldBlockPipelineTool,
   shouldSettle,
@@ -130,5 +131,47 @@ describe("orchestrator", () => {
     const settled = settlePending(P, { action: "inspire_start", phase: "writing" });
     expect(settled.ok).toBe(true);
     expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
+  });
+
+  const validIdea =
+    "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
+  const validMat =
+    "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
+
+  it("settlePending soft-succeeds P1 when only inbox is filled", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
+    writeRel(lab, "inspiration/_inbox/spark.md", validIdea);
+    writeRel(lab, "materials/_inbox/setting/ref.md", validMat);
+    const P = createPipeline(lab);
+    const settled = settlePending(P, { action: "next", id: "P1", phase: "writing" });
+    expect(settled).toEqual({
+      ok: true,
+      message: "P1 未达标：请 /accept-note 入库后再 /next（或继续积累）",
+      label: P1_PENDING_LABEL,
+    });
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] P1:");
+  });
+
+  it("settlePending marks P1 done when formal libs are ready", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "materials/setting/ref.md", validMat);
+    const P = createPipeline(lab);
+    const settled = settlePending(P, { action: "next", id: "P1", phase: "writing" });
+    expect(settled).toEqual({ ok: true, message: "P1 完成", label: "P1-ok" });
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [x] P1:");
+  });
+
+  it("planNext settle-now when P1 already verifies", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "materials/setting/ref.md", validMat);
+    const plan = planNext(createPipeline(lab));
+    expect(plan.kind).toBe("settle-now");
+    if (plan.kind !== "settle-now") return;
+    expect(plan.pending).toEqual({ action: "next", id: "P1", phase: "writing" });
   });
 });

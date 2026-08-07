@@ -16,11 +16,15 @@ export type PlanResult =
   | { kind: "done"; message: string }
   | { kind: "error"; message: string }
   | { kind: "w1-sync"; id: "W1" }
-  | { kind: "followUp"; prompt: string; pending: Pending };
+  | { kind: "followUp"; prompt: string; pending: Pending }
+  /** Already satisfiable — settle without LLM (e.g. P1 formal libs ready). */
+  | { kind: "settle-now"; pending: Pending };
 
 export type SettleResult =
   | { ok: true; message: string; label: string }
   | { ok: false; message: string };
+
+export const P1_PENDING_LABEL = "P1-pending";
 
 function withMarker(prompt: string): string {
   return `${PIPELINE_TURN_MARKER}\n${prompt}`;
@@ -30,6 +34,12 @@ export function planNext(P: Pipeline): PlanResult {
   const next = P.nextOpen();
   if (!next) return { kind: "done", message: "全部完成。" };
   if (next.id === "W1") return { kind: "w1-sync", id: "W1" };
+  if (next.id === "P1" && P.verify("P1")) {
+    return {
+      kind: "settle-now",
+      pending: { action: "next", id: "P1", phase: "writing" },
+    };
+  }
   const prompt = P.promptFor(next.id);
   if (!prompt) return { kind: "error", message: `未知任务 ${next.id}` };
   return {
@@ -79,6 +89,17 @@ export function shouldBlockPipelineTool(
 
 export function settlePending(P: Pipeline, pending: Pending): SettleResult {
   if (pending.action === "next") {
+    if (pending.id === "P1") {
+      if (!P.verify("P1")) {
+        return {
+          ok: true,
+          message: "P1 未达标：请 /accept-note 入库后再 /next（或继续积累）",
+          label: P1_PENDING_LABEL,
+        };
+      }
+      P.markDone("P1");
+      return { ok: true, message: "P1 完成", label: "P1-ok" };
+    }
     if (!P.verify(pending.id)) {
       return { ok: false, message: `门禁失败：${pending.id}` };
     }

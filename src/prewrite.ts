@@ -148,11 +148,12 @@ export function step1IsDraftOrMissing(labRoot: string): boolean {
 export function promptForP1(): string {
   return [
     "执行 P1（开写前积累：灵感库 + 素材库）。",
-    "目标：正式目录各至少 1 条有效条目（`#` 标题 + 正文，总长≥40 字）。",
+    "目标：正式目录各至少 1 条有效条目（`#` 标题 + 非空正文，全文≥40 字）。",
     `- 灵感正式：${INSPIRATION_IDEAS_REL}/*.md（候选先写 ${INSPIRATION_INBOX_REL}/）`,
     `- 素材正式：${MATERIALS_ROOT}/{setting,style,world}/*.md（候选先写 ${MATERIALS_INBOX}/<类>/）`,
     "与用户讨论点子与参考；整理成 md 写入对应 _inbox。",
     "提醒用户用 /accept-note <path> 入库；你不要改 TODO.md，也不要擅自把 inbox 挪到正式目录。",
+    "本阶段靠积累 + /accept-note 过门：/next 用于催写/检查，未入库不会报门禁失败，也不会勾选 P1。",
     `可维护 ${INSPIRATION_INDEX_REL} / ${MATERIALS_INDEX_REL} 列表（accept-note 也会刷新）。`,
     "写完后 ls 正式目录并 read 复核。",
   ].join("\n");

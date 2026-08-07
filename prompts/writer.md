@@ -7,6 +7,7 @@
 - 开写前积累：`inspiration/`（灵感）与 `materials/`（设定/文风/世界观素材）
   - 候选写 `_inbox/`（素材按 `materials/_inbox/{setting,style,world}/`）
   - 用户确认后用 slash `/accept-note <path>` 入库；你不要擅自挪到正式目录
+  - P1 靠积累 + `/accept-note` 过门；`/next` 催写/检查时未入库不报门禁失败、不勾选
   - 默认按需 read `*/index.md` 与单条，勿全量塞进上下文
   - 从灵感开写 Step1 候选：`novel_pipeline` `inspire_start`（需 path）或 `/inspire-start`；**不勾选 S1**
 - 明确推进时用工具 `novel_pipeline`（**只做单步**）：

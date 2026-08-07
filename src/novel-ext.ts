@@ -17,6 +17,7 @@ import {
   planDraftNext,
   planInspireStart,
   planNext,
+  P1_PENDING_LABEL,
   settlePending,
   shouldBlockPipelineTool,
   shouldSettle,
@@ -24,6 +25,7 @@ import {
 } from "./orchestrator.js";
 import { formatList } from "./todo-file.js";
 import { runWorldbookSubagent } from "./worldbook.js";
+import { awaitAgentTurn } from "./agent-turn.js";
 
 function labelLeaf(pi: ExtensionAPI, ctx: { sessionManager: { getLeafId(): string | null } }, name: string) {
   const id = ctx.sessionManager.getLeafId();
@@ -32,6 +34,18 @@ function labelLeaf(pi: ExtensionAPI, ctx: { sessionManager: { getLeafId(): strin
 
 function toolText(text: string) {
   return { content: [{ type: "text" as const, text }], details: undefined };
+}
+
+/** After fire-and-forget sendUserMessage: wait for turn, or abort settle. */
+async function afterSendWait(
+  ctx: ExtensionCommandContext,
+): Promise<boolean> {
+  const turn = await awaitAgentTurn(ctx);
+  if (turn === "never-started") {
+    ctx.ui.notify("写作回合未启动，请重试", "error");
+    return false;
+  }
+  return true;
 }
 
 export function createNovelExtension(labRoot: string) {
@@ -190,6 +204,10 @@ export function createNovelExtension(labRoot: string) {
           await runW1Sync(ctx);
           return toolText("已执行 W1 worldbook ingest（见门禁结果通知）。");
         }
+        if (plan.kind === "settle-now") {
+          finishSettle(ctx, settlePending(P, plan.pending));
+          return toolText("P1 已达标，已勾选。");
+        }
 
         pending = plan.pending;
         pi.sendUserMessage(plan.prompt, { deliverAs: "followUp" });
@@ -241,10 +259,14 @@ export function createNovelExtension(labRoot: string) {
           await runW1Sync(ctx);
           return;
         }
+        if (plan.kind === "settle-now") {
+          finishSettle(ctx, settlePending(P, plan.pending));
+          return;
+        }
         if (plan.pending.action !== "next") return;
         ctx.ui.notify(`>>> ${plan.pending.id}`, "info");
         pi.sendUserMessage(plan.prompt);
-        await ctx.waitForIdle();
+        if (!(await afterSendWait(ctx))) return;
         finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });
@@ -271,8 +293,18 @@ export function createNovelExtension(labRoot: string) {
             if (!ok) break;
             continue;
           }
+          if (plan.kind === "settle-now") {
+            const settled = settlePending(P, plan.pending);
+            if (!settled.ok) {
+              finishSettle(ctx, settled);
+              break;
+            }
+            labelLeaf(pi, ctx, settled.label);
+            ctx.ui.notify(settled.message, "info");
+            continue;
+          }
           pi.sendUserMessage(plan.prompt);
-          await ctx.waitForIdle();
+          if (!(await afterSendWait(ctx))) break;
           const settled = settlePending(P, { ...plan.pending, phase: "writing" });
           if (!settled.ok) {
             finishSettle(ctx, settled);
@@ -280,6 +312,7 @@ export function createNovelExtension(labRoot: string) {
           }
           labelLeaf(pi, ctx, settled.label);
           ctx.ui.notify(settled.message, "info");
+          if (settled.label === P1_PENDING_LABEL) break;
         }
         refreshStatus(ctx);
       },
@@ -304,7 +337,7 @@ export function createNovelExtension(labRoot: string) {
         if (plan.kind !== "followUp" || plan.pending.action !== "draft_next") return;
         ctx.ui.notify(`draft-next: 场景${plan.pending.n}`, "info");
         pi.sendUserMessage(plan.prompt);
-        await ctx.waitForIdle();
+        if (!(await afterSendWait(ctx))) return;
         finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });
@@ -343,7 +376,7 @@ export function createNovelExtension(labRoot: string) {
           }
           if (plan.kind !== "followUp" || plan.pending.action !== "draft_next") break;
           pi.sendUserMessage(plan.prompt);
-          await ctx.waitForIdle();
+          if (!(await afterSendWait(ctx))) break;
           const settled = settlePending(P, { ...plan.pending, phase: "writing" });
           if (!settled.ok) {
             finishSettle(ctx, {
@@ -395,7 +428,7 @@ export function createNovelExtension(labRoot: string) {
           return;
         }
         pi.sendUserMessage(P.promptRewriteDraft(n));
-        await ctx.waitForIdle();
+        if (!(await afterSendWait(ctx))) return;
         if (!P.draftSceneOk(n)) {
           ctx.ui.notify(`门禁失败：场景${n}`, "error");
           return;
@@ -418,7 +451,7 @@ export function createNovelExtension(labRoot: string) {
           return;
         }
         pi.sendUserMessage(P.promptDraftBad(n));
-        await ctx.waitForIdle();
+        if (!(await afterSendWait(ctx))) return;
         if (!P.draftSceneOk(n)) {
           ctx.ui.notify("门禁失败：坏版也需 ≥400 字", "error");
           return;
@@ -441,6 +474,12 @@ export function createNovelExtension(labRoot: string) {
           return;
         }
         ctx.ui.notify(`已入库：${r.from} → ${r.to}`, "info");
+        const next = P.nextOpen();
+        if (next?.id === "P1" && P.verify("P1")) {
+          P.markDone("P1");
+          labelLeaf(pi, ctx, "P1-ok");
+          ctx.ui.notify("P1 完成", "info");
+        }
         refreshStatus(ctx);
       },
     });
@@ -465,7 +504,7 @@ export function createNovelExtension(labRoot: string) {
         if (plan.kind !== "followUp" || plan.pending.action !== "inspire_start") return;
         ctx.ui.notify(`inspire-start: ${rel}`, "info");
         pi.sendUserMessage(plan.prompt);
-        await ctx.waitForIdle();
+        if (!(await afterSendWait(ctx))) return;
         finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });

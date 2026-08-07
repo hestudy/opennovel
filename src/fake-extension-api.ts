@@ -37,6 +37,8 @@ export type FakePi = {
 
 export type FakeCmdCtxOptions = {
   idle?: boolean;
+  /** Override idle check (e.g. mutable flag for send→busy→idle races). */
+  isIdle?: () => boolean;
   waitForIdle?: () => Promise<void>;
   leafId?: string | null;
 };
@@ -106,7 +108,7 @@ export function createFakePi(): FakePi {
 }
 
 export function createFakeCmdCtx(opts: FakeCmdCtxOptions = {}): FakeCmdCtx {
-  const idle = opts.idle ?? true;
+  const idleDefault = opts.idle ?? true;
   const waitForIdle = opts.waitForIdle ?? (async () => {});
   const leafId = opts.leafId === undefined ? "leaf-1" : opts.leafId;
 
@@ -115,7 +117,7 @@ export function createFakeCmdCtx(opts: FakeCmdCtxOptions = {}): FakeCmdCtx {
     setWidget: vi.fn(),
     setStatus: vi.fn(),
   };
-  const isIdle = vi.fn(() => idle);
+  const isIdle = opts.isIdle ? vi.fn(opts.isIdle) : vi.fn(() => idleDefault);
   const waitForIdleMock = vi.fn(waitForIdle);
   const getLeafId = vi.fn(() => leafId);
 

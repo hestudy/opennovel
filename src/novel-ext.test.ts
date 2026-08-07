@@ -60,6 +60,25 @@ async function mount(lab: string) {
   return pi;
 }
 
+/** Simulate Pi: sendUserMessage is async; agent becomes busy then idle after work. */
+function beginTurn(
+  pi: Awaited<ReturnType<typeof mount>>,
+  onIdleWork?: () => void | Promise<void>,
+) {
+  let idle = true;
+  const ctx = createFakeCmdCtx({
+    isIdle: () => idle,
+    waitForIdle: async () => {
+      await onIdleWork?.();
+      idle = true;
+    },
+  });
+  pi.sendUserMessage.mockImplementation(() => {
+    idle = false;
+  });
+  return ctx;
+}
+
 afterEach(() => {
   while (temps.length) {
     fs.rmSync(temps.pop()!, { recursive: true, force: true });
@@ -144,7 +163,7 @@ describe("createNovelExtension", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
     const pi = await mount(lab);
-    const ctx = createFakeCmdCtx({ waitForIdle: async () => {} });
+    const ctx = beginTurn(pi);
     await pi.commands.get("next")!.handler("", ctx.asCtx());
     expect(pi.sendUserMessage).toHaveBeenCalled();
     expect(ctx.ui.notify).toHaveBeenCalledWith("门禁失败：S1", "error");
@@ -160,10 +179,8 @@ describe("createNovelExtension", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
     const pi = await mount(lab);
-    const ctx = createFakeCmdCtx({
-      waitForIdle: async () => {
-        writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n主角要赢。\n");
-      },
+    const ctx = beginTurn(pi, () => {
+      writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n主角要赢。\n");
     });
     await pi.commands.get("next")!.handler("", ctx.asCtx());
     expect(pi.sendUserMessage).toHaveBeenCalled();
@@ -178,10 +195,8 @@ describe("createNovelExtension", () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
     const pi = await mount(lab);
-    const ctx = createFakeCmdCtx({
-      waitForIdle: async () => {
-        writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n主角要赢。\n");
-      },
+    const ctx = beginTurn(pi, () => {
+      writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n主角要赢。\n");
     });
     await pi.commands.get("nstatus")!.handler("", ctx.asCtx());
     ctx.ui.setWidget.mockClear();
@@ -208,10 +223,8 @@ describe("createNovelExtension", () => {
     writeRel(lab, "novel/step-09-scene-plans.md", step9Plans());
     writeRel(lab, "novel/draft/scene-01.md", draftBody(1));
     const pi = await mount(lab);
-    const ctx = createFakeCmdCtx({
-      waitForIdle: async () => {
-        writeRel(lab, "novel/draft/scene-02.md", draftBody(2));
-      },
+    const ctx = beginTurn(pi, () => {
+      writeRel(lab, "novel/draft/scene-02.md", draftBody(2));
     });
     await pi.commands.get("draft-next")!.handler("", ctx.asCtx());
     expect(pi.sendUserMessage).toHaveBeenCalled();
@@ -365,6 +378,50 @@ describe("createNovelExtension", () => {
     );
   });
 
+  it("/accept-note marks P1 done when both formal libs become ready", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
+    writeRel(
+      lab,
+      "inspiration/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    writeRel(
+      lab,
+      "materials/_inbox/setting/ref.md",
+      "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n",
+    );
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands
+      .get("accept-note")!
+      .handler("materials/_inbox/setting/ref.md", ctx.asCtx());
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [x] P1:");
+    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "P1-ok");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("P1 完成", "info");
+  });
+
+  it("/next on ready P1 marks done without writing", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
+    writeRel(
+      lab,
+      "inspiration/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    writeRel(
+      lab,
+      "materials/setting/ref.md",
+      "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n",
+    );
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("next")!.handler("", ctx.asCtx());
+    expect(pi.sendUserMessage).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [x] P1:");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("P1 完成", "info");
+  });
+
   it("/inspire-start writes via agent and does not mark S1", async () => {
     const lab = tempLab();
     writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
@@ -374,14 +431,12 @@ describe("createNovelExtension", () => {
       "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
     );
     const pi = await mount(lab);
-    const ctx = createFakeCmdCtx({
-      waitForIdle: async () => {
-        writeRel(
-          lab,
-          "novel/step-01-one-sentence.md",
-          "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n送信人被追杀。\n",
-        );
-      },
+    const ctx = beginTurn(pi, () => {
+      writeRel(
+        lab,
+        "novel/step-01-one-sentence.md",
+        "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n送信人被追杀。\n",
+      );
     });
     await pi.commands.get("inspire-start")!.handler("inspiration/ideas/spark.md", ctx.asCtx());
     expect(pi.sendUserMessage).toHaveBeenCalled();
@@ -405,5 +460,79 @@ describe("createNovelExtension", () => {
       ctx.asCtx(),
     );
     expect((result.content[0] as { text: string }).text).toMatch(/path/);
+  });
+
+  const validIdea =
+    "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
+  const validMat =
+    "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
+
+  it("/run-all with P1 ready then empty S1 write fails at S1 not P1", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n- [ ] S1: step1\n");
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "materials/setting/ref.md", validMat);
+    const pi = await mount(lab);
+    const ctx = beginTurn(pi);
+    await pi.commands.get("run-all")!.handler("", ctx.asCtx());
+
+    const todo = fs.readFileSync(path.join(lab, "TODO.md"), "utf8");
+    expect(todo).toContain("- [x] P1:");
+    expect(todo).toContain("- [ ] S1:");
+
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    const prompts = pi.sendUserMessage.mock.calls.map((c) => String(c[0]));
+    expect(prompts.some((p) => p.includes("step-01") || p.includes("Step1") || p.includes("一句话"))).toBe(
+      true,
+    );
+
+    const errorNotifies = ctx.ui.notify.mock.calls
+      .filter((c) => c[1] === "error")
+      .map((c) => String(c[0]));
+    expect(errorNotifies.some((m) => m.includes("门禁失败：S1"))).toBe(true);
+    expect(errorNotifies.some((m) => m.includes("门禁失败：P1"))).toBe(false);
+  });
+
+  it("/run-all when P1 already checked fails at S1 gate", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [x] P1: pre\n- [ ] S1: step1\n");
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    writeRel(lab, "materials/setting/ref.md", validMat);
+    const pi = await mount(lab);
+    const ctx = beginTurn(pi);
+    await pi.commands.get("run-all")!.handler("", ctx.asCtx());
+
+    const errorNotifies = ctx.ui.notify.mock.calls
+      .filter((c) => c[1] === "error")
+      .map((c) => String(c[0]));
+    expect(errorNotifies).toContain("门禁失败：S1");
+  });
+
+  it("/next does not settle before agent becomes busy (Pi fire-and-forget race)", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S7: bibles\n");
+    const pi = await mount(lab);
+    // Stay idle forever after send — old waitForIdle would settle immediately
+    const ctx = createFakeCmdCtx({
+      isIdle: () => true,
+      waitForIdle: async () => {},
+    });
+    // Short-circuit: awaitAgentTurn with always-idle uses real timers; spy by
+    // making startTimeout tiny via never becoming busy → never-started path.
+    // Use beginTurn-like but never flip busy: mock send without flipping.
+    // Force never-started by idle always true + tiny timeout isn't injectable
+    // from here; instead verify send was called and settle did NOT gate-fail
+    // when turn never starts — afterSendWait notifies 写作回合未启动.
+    // Override: keep idle true; afterSendWait polls 15s — too slow.
+    // Use fake timers.
+    vi.useFakeTimers();
+    const run = pi.commands.get("next")!.handler("", ctx.asCtx());
+    await vi.advanceTimersByTimeAsync(16_000);
+    await run;
+    vi.useRealTimers();
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith("写作回合未启动，请重试", "error");
+    expect(ctx.ui.notify).not.toHaveBeenCalledWith("门禁失败：S7", "error");
+    expect(pi.sendMessage).not.toHaveBeenCalled();
   });
 });
