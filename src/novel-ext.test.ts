@@ -328,4 +328,20 @@ describe("createNovelExtension", () => {
     const text = (blocked.content[0] as { text: string }).text;
     expect(text).toMatch(/禁止/);
   });
+
+  it("clears abandoned queued pending on agent_settled so tool is not wedged", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    const pi = await mount(lab);
+    const tool = pi.tools.get("novel_pipeline")!;
+    const ctx = createFakeCmdCtx();
+
+    await tool.execute("t1", { action: "next" }, undefined, undefined, ctx.asCtx());
+    // no before_agent_start → still queued; settle abandons it
+    await pi.eventHandlers.get("agent_settled")![0]!({}, ctx.asCtx());
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
+
+    const again = await tool.execute("t2", { action: "next" }, undefined, undefined, ctx.asCtx());
+    expect((again.content[0] as { text: string }).text).toMatch(/已排队/);
+  });
 });

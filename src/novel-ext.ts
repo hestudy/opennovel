@@ -88,8 +88,17 @@ export function createNovelExtension(labRoot: string) {
       return true;
     };
 
+    const clearPending = () => {
+      pending = null;
+      pipelineTurnInjected = false;
+    };
+
     pi.on("session_start", async (_event, ctx) => {
       refreshFooter(ctx);
+    });
+
+    pi.on("session_shutdown", async () => {
+      clearPending();
     });
 
     pi.on("before_agent_start", async () => {
@@ -122,12 +131,14 @@ export function createNovelExtension(labRoot: string) {
     });
 
     pi.on("agent_settled", async (_event, ctx) => {
-      if (!shouldSettle(pending)) return;
-      const current = pending;
-      pending = null;
-      pipelineTurnInjected = false;
-      if (!current) return;
-      finishSettle(ctx, settlePending(P, current));
+      if (shouldSettle(pending)) {
+        const current = pending!;
+        clearPending();
+        finishSettle(ctx, settlePending(P, current));
+        return;
+      }
+      // followUp never entered writing (aborted/dropped) — don't leave tool wedged
+      if (pending?.phase === "queued") clearPending();
     });
 
     pi.registerTool({
