@@ -1,0 +1,19 @@
+{
+  "name": "opennovel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi SDK 雪花法中文小说 Agent（TUI）",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "check": "tsx src/draft-queue.ts && tsx src/chapter-merge.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^0.82.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
