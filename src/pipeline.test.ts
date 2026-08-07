@@ -57,6 +57,88 @@ afterEach(() => {
 });
 
 describe("createPipeline", () => {
+  const validIdea =
+    "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n";
+  const validMat =
+    "# 设定参考\n都市奇幻：信是活的，打开即契约；未拆封时无人知晓内容，拆封者背负诅咒。\n";
+
+  it("verify P1 needs ≥1 valid inspiration and ≥1 valid material", () => {
+    const lab = tempLab();
+    const P = createPipeline(lab);
+    expect(P.verify("P1")).toBe(false);
+
+    writeRel(lab, "inspiration/ideas/spark.md", "# 灵感\n太短\n");
+    writeRel(lab, "materials/setting/ref.md", validMat);
+    expect(P.verify("P1")).toBe(false);
+
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+    expect(P.verify("P1")).toBe(true);
+  });
+
+  it("acceptNote moves inbox to formal and refreshes index", () => {
+    const lab = tempLab();
+    const P = createPipeline(lab);
+    writeRel(lab, "inspiration/_inbox/spark.md", validIdea);
+    const r = P.acceptNote("inspiration/_inbox/spark.md");
+    expect(r).toEqual({
+      ok: true,
+      from: "inspiration/_inbox/spark.md",
+      to: "inspiration/ideas/spark.md",
+    });
+    expect(fs.existsSync(path.join(lab, "inspiration/ideas/spark.md"))).toBe(true);
+    expect(fs.existsSync(path.join(lab, "inspiration/_inbox/spark.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(lab, "inspiration/index.md"), "utf8")).toContain(
+      "inspiration/ideas/spark.md",
+    );
+  });
+
+  it("acceptNote moves material inbox by category", () => {
+    const lab = tempLab();
+    const P = createPipeline(lab);
+    writeRel(
+      lab,
+      "materials/_inbox/style/voice.md",
+      "# 文风\n冷静短句，少形容词，对话带刺，少用心理独白堆砌情绪。\n",
+    );
+    const r = P.acceptNote("materials/_inbox/style/voice.md");
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.to).toBe("materials/style/voice.md");
+  });
+
+  it("pickInspireStart refuses finalized step-01 and accepts draft/missing", () => {
+    const lab = tempLab();
+    const P = createPipeline(lab);
+    writeRel(lab, "inspiration/ideas/spark.md", validIdea);
+
+    expect(P.pickInspireStart("inspiration/ideas/spark.md").kind).toBe("run");
+
+    writeRel(lab, "novel/step-01-one-sentence.md", "# Step 1 · 一句话摘要\n定稿一句。\n");
+    const blocked = P.pickInspireStart("inspiration/ideas/spark.md");
+    expect(blocked.kind).toBe("fail");
+    if (blocked.kind === "fail") expect(blocked.msg).toMatch(/定稿/);
+
+    writeRel(
+      lab,
+      "novel/step-01-one-sentence.md",
+      "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n旧草稿。\n",
+    );
+    const again = P.pickInspireStart("inspiration/ideas/spark.md");
+    expect(again.kind).toBe("run");
+    if (again.kind === "run") {
+      expect(again.prompt).toContain("inspiration/ideas/spark.md");
+      expect(again.prompt).toContain("<!-- novel-draft -->");
+      expect(again.prompt).toContain("novel/step-01-one-sentence.md");
+    }
+  });
+
+  it("promptFor P1 mentions inbox and accept-note", () => {
+    const lab = tempLab();
+    const prompt = createPipeline(lab).promptFor("P1");
+    expect(prompt).toContain("P1");
+    expect(prompt).toContain("_inbox");
+    expect(prompt).toContain("/accept-note");
+  });
+
   it("verify S1 fails without step1 file and passes when present", () => {
     const lab = tempLab();
     const P = createPipeline(lab);

@@ -9,7 +9,8 @@ export const PIPELINE_TURN_MARKER = "<!-- novel-pipeline-turn -->";
 
 export type Pending =
   | { action: "next"; id: string; phase: "queued" | "writing" }
-  | { action: "draft_next"; n: number; phase: "queued" | "writing" };
+  | { action: "draft_next"; n: number; phase: "queued" | "writing" }
+  | { action: "inspire_start"; phase: "queued" | "writing" };
 
 export type PlanResult =
   | { kind: "done"; message: string }
@@ -50,6 +51,16 @@ export function planDraftNext(P: Pipeline): PlanResult {
   };
 }
 
+export function planInspireStart(P: Pipeline, rel: string): PlanResult {
+  const pick = P.pickInspireStart(rel);
+  if (pick.kind === "fail") return { kind: "error", message: pick.msg };
+  return {
+    kind: "followUp",
+    prompt: withMarker(pick.prompt),
+    pending: { action: "inspire_start", phase: "queued" },
+  };
+}
+
 export function markWriting(pending: Pending): Pending {
   return { ...pending, phase: "writing" };
 }
@@ -73,6 +84,12 @@ export function settlePending(P: Pipeline, pending: Pending): SettleResult {
     }
     P.markDone(pending.id);
     return { ok: true, message: `${pending.id} 完成`, label: `${pending.id}-ok` };
+  }
+  if (pending.action === "inspire_start") {
+    if (!P.step1Ok()) {
+      return { ok: false, message: "门禁失败：inspire_start（缺 step-01）" };
+    }
+    return { ok: true, message: "已从灵感写出 Step1 候选（未勾选 S1）", label: "inspire-start-ok" };
   }
   if (!P.draftSceneOk(pending.n)) {
     return { ok: false, message: `门禁失败：场景${pending.n}` };

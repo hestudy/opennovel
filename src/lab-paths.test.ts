@@ -43,13 +43,20 @@ describe("lab-paths", () => {
     expect(isLabReady(lab)).toBe(true);
   });
 
-  it("initLab writes TODO.md with S1 and creates novel/ and wiki/", () => {
+  it("initLab writes TODO.md with P1/S1 and scaffolds novel/wiki/inspiration/materials", () => {
     const lab = tempDir();
     initLab(lab, templateTodo);
     const todo = fs.readFileSync(path.join(lab, "TODO.md"), "utf8");
+    expect(todo).toContain("P1:");
     expect(todo).toContain("S1:");
     expect(fs.statSync(path.join(lab, "novel")).isDirectory()).toBe(true);
     expect(fs.statSync(path.join(lab, "wiki")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "inspiration/ideas")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "inspiration/_inbox")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "materials/setting")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "materials/style")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "materials/world")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(lab, "materials/_inbox/setting")).isDirectory()).toBe(true);
   });
 
   it("initLab refuses to overwrite existing TODO.md", () => {

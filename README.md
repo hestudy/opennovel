@@ -11,7 +11,7 @@
 
 ## 启动
 
-工作区 = **当前目录**（`cwd`）：`TODO.md`、`novel/`、`wiki/`、会话都写在这里。包内的 `prompts/`、`templates/` 只作只读资源。
+工作区 = **当前目录**（`cwd`）：`TODO.md`、`novel/`、`wiki/`、`inspiration/`、`materials/`、会话都写在这里。包内的 `prompts/`、`templates/` 只作只读资源。
 
 ```bash
 npm install
@@ -21,7 +21,7 @@ npm start
 
 # 新小说目录：先 init 再启动
 mkdir my-novel && cd my-novel
-npm start -- init          # 生成 TODO.md + novel/ + wiki/
+npm start -- init          # 生成 TODO.md + novel/ + wiki/ + inspiration/ + materials/
 npm start                  # 在该目录开 TUI
 # 或：npm start -- init ./path/to/book && npm start -- ./path/to/book
 ```
@@ -46,4 +46,4 @@ npm start                  # 在该目录开 TUI
 | `/rewrite-draft <n>` | 重写第 n 场 |
 | `/tree` | 内置会话树 |
 
-产物写在工作区的 `novel/`，世界书在 `wiki/`（由 worldbook 子会话维护）。阶段清单见工作区 `TODO.md`（模板在包内 `templates/TODO.md`）。
+产物写在工作区的 `novel/`，开写前积累在 `inspiration/` 与 `materials/`，世界书在 `wiki/`（由 worldbook 子会话维护）。阶段清单见工作区 `TODO.md`（模板在包内 `templates/TODO.md`）。

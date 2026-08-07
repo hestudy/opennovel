@@ -45,7 +45,7 @@ if (cli.mode === "init") {
     process.exit(1);
   }
   console.log(`已初始化小说工作区：${labRoot}`);
-  console.log("包含 TODO.md、novel/、wiki/");
+  console.log("包含 TODO.md、novel/、wiki/、inspiration/、materials/");
   process.exit(0);
 }
 

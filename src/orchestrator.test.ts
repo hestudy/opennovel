@@ -7,6 +7,7 @@ import {
   PIPELINE_TURN_MARKER,
   markWriting,
   planDraftNext,
+  planInspireStart,
   planNext,
   settlePending,
   shouldBlockPipelineTool,
@@ -109,5 +110,25 @@ describe("orchestrator", () => {
     expect(plan.pending).toEqual({ action: "draft_next", n: 2, phase: "queued" });
     expect(plan.prompt).toContain(PIPELINE_TURN_MARKER);
     expect(plan.prompt).toContain("场景2");
+  });
+
+  it("planInspireStart settles step-01 without marking S1", () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    writeRel(
+      lab,
+      "inspiration/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    const P = createPipeline(lab);
+    const plan = planInspireStart(P, "inspiration/ideas/spark.md");
+    expect(plan.kind).toBe("followUp");
+    if (plan.kind !== "followUp") return;
+    expect(plan.pending).toEqual({ action: "inspire_start", phase: "queued" });
+
+    writeRel(lab, "novel/step-01-one-sentence.md", "<!-- novel-draft -->\n# Step 1\n一句。\n");
+    const settled = settlePending(P, { action: "inspire_start", phase: "writing" });
+    expect(settled.ok).toBe(true);
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
   });
 });

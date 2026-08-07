@@ -21,6 +21,17 @@ import {
   sceneFileRel,
 } from "./draft-queue.js";
 import { formatList, loadTodos, markDone, nextOpen } from "./todo-file.js";
+import {
+  acceptNote,
+  INSPIRATION_INDEX_REL,
+  listFormalInspiration,
+  listFormalMaterials,
+  MATERIALS_INDEX_REL,
+  p1Ok,
+  pickInspireStart,
+  promptForP1,
+  STEP1_REL,
+} from "./prewrite.js";
 
 export type { MergeMode };
 export { parseMergeMode, parseDraftAllLimit, parseSceneArg, hitDraftCap, nextDraftNum, sceneFileRel };
@@ -29,7 +40,7 @@ export function createPipeline(labRoot: string) {
 
 // labRoot injected
 const todoPath = path.join(labRoot, "TODO.md");
-const step1Rel = "novel/step-01-one-sentence.md";
+const step1Rel = STEP1_REL;
 const step2Rel = "novel/step-02-one-paragraph.md";
 const step4Rel = "novel/step-04-one-page-synopsis.md";
 const step6Rel = "novel/step-06-four-page-synopsis.md";
@@ -188,6 +199,7 @@ const INGEST = [
   `read ${step1Rel}、${step2Rel}、${step4Rel}、${step6Rel}、${step8Rel}`,
   `skim ${step9Rel}；ls ${draftDirRel}/（初稿只记文件列表，勿全文抄入 wiki）`,
   `ls/read ${charactersDirRel}/、${synopsesDirRel}/、${biblesDirRel}/ 下所有 md`,
+  `可选 skim ${MATERIALS_INDEX_REL} 与相关 materials/ 条目作参考；写入 wiki 的须是书内 canon，禁止把素材原文整份搬进 wiki`,
   "更新 wiki/overview.md；为每个主要角色建/更新 wiki/entities/*.md",
   "更新 wiki/index.md，追加 wiki/log.md",
   "禁止改 novel/；最后列改动文件",
@@ -304,8 +316,13 @@ const PROMPT_S10 = [
 
 function promptFor(id: string): string | undefined {
   switch (id) {
+    case "P1":
+      return promptForP1();
     case "S1":
-      return `写雪花 Step1 到 ${step1Rel}（write+read）。标题：# Step 1 · 一句话摘要`;
+      return [
+        `写雪花 Step1 到 ${step1Rel}（write+read）。标题：# Step 1 · 一句话摘要`,
+        `可先 skim ${INSPIRATION_INDEX_REL} / ${MATERIALS_INDEX_REL}；按需 read 相关条目，勿全量抄入。`,
+      ].join("\n");
     case "S2":
       return `先 read ${step1Rel}，写 Step2 五句结构到 ${step2Rel}（write+read）`;
     case "S3":
@@ -332,6 +349,7 @@ function promptFor(id: string): string | undefined {
 }
 
 function verify(id: string): boolean {
+  if (id === "P1") return p1Ok(labRoot);
   if (id === "S1") return exists(step1Rel);
   if (id === "S2") return exists(step2Rel);
   if (id === "S3") return listCharacterSheets().length >= 2;
@@ -360,7 +378,10 @@ function verify(id: string): boolean {
   function statusLines(): string[] {
     const sheets = listCharacterSheets();
     const synopses = listMd(synopsesDirRel);
+    const insp = listFormalInspiration(labRoot);
+    const mats = listFormalMaterials(labRoot);
     const lines: string[] = ["状态:", formatList(todoPath)];
+    lines.push(`  ${p1Ok(labRoot) ? "OK" : "--"} P1 inspiration(${insp.length}) materials(${mats.length})`);
     lines.push(`  ${exists(step1Rel) ? "OK" : "--"} ${step1Rel}`);
     lines.push(`  ${exists(step2Rel) ? "OK" : "--"} ${step2Rel}`);
     lines.push(`  ${sheets.length >= 2 ? "OK" : "--"} ${charactersDirRel}/ (${sheets.length} md)`);
@@ -443,6 +464,8 @@ function verify(id: string): boolean {
     promptFor,
     verify,
     pickDraftNext,
+    pickInspireStart: (rel: string) => pickInspireStart(labRoot, rel),
+    acceptNote: (rel: string) => acceptNote(labRoot, rel),
     draftSceneOk,
     promptDraftBad,
     promptRewriteDraft,
@@ -451,6 +474,7 @@ function verify(id: string): boolean {
     step9Ok,
     step10Ok,
     exists,
+    step1Ok: () => exists(step1Rel),
   };
 }
 

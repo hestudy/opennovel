@@ -1,5 +1,8 @@
 # 小说 Agent · 阶段任务
 
+## 开写前
+- [ ] P1: 开写前积累 → `inspiration/` + `materials/`（正式目录各≥1 条有效条目）
+
 ## 雪花
 - [ ] S1: Step 1 一句话 → `novel/step-01-one-sentence.md`
 - [ ] S2: Step 2 一段摘要 → `novel/step-02-one-paragraph.md`

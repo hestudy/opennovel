@@ -82,6 +82,8 @@ describe("createNovelExtension", () => {
       "merge-chapters",
       "rewrite-draft",
       "draft-bad",
+      "accept-note",
+      "inspire-start",
     ]) {
       expect(pi.commands.has(name)).toBe(true);
     }
@@ -343,5 +345,65 @@ describe("createNovelExtension", () => {
 
     const again = await tool.execute("t2", { action: "next" }, undefined, undefined, ctx.asCtx());
     expect((again.content[0] as { text: string }).text).toMatch(/已排队/);
+  });
+
+  it("/accept-note moves inbox file into formal ideas", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] P1: pre\n");
+    writeRel(
+      lab,
+      "inspiration/_inbox/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx();
+    await pi.commands.get("accept-note")!.handler("inspiration/_inbox/spark.md", ctx.asCtx());
+    expect(fs.existsSync(path.join(lab, "inspiration/ideas/spark.md"))).toBe(true);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("已入库"),
+      "info",
+    );
+  });
+
+  it("/inspire-start writes via agent and does not mark S1", async () => {
+    const lab = tempLab();
+    writeRel(lab, "TODO.md", "- [ ] S1: step1\n");
+    writeRel(
+      lab,
+      "inspiration/ideas/spark.md",
+      "# 灵感：黑箱邮差\n一个送信人不知信件内容，却被全城追杀；他必须把未拆封的信送到指定人手中。\n",
+    );
+    const pi = await mount(lab);
+    const ctx = createFakeCmdCtx({
+      waitForIdle: async () => {
+        writeRel(
+          lab,
+          "novel/step-01-one-sentence.md",
+          "<!-- novel-draft -->\n# Step 1 · 一句话摘要\n送信人被追杀。\n",
+        );
+      },
+    });
+    await pi.commands.get("inspire-start")!.handler("inspiration/ideas/spark.md", ctx.asCtx());
+    expect(pi.sendUserMessage).toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(lab, "TODO.md"), "utf8")).toContain("- [ ] S1:");
+    expect(pi.setLabel).toHaveBeenCalledWith("leaf-1", "inspire-start-ok");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "已从灵感写出 Step1 候选（未勾选 S1）",
+      "info",
+    );
+  });
+
+  it("novel_pipeline inspire_start requires path", async () => {
+    const pi = await mount(tempLab());
+    const tool = pi.tools.get("novel_pipeline")!;
+    const ctx = createFakeCmdCtx();
+    const result = await tool.execute(
+      "t1",
+      { action: "inspire_start" },
+      undefined,
+      undefined,
+      ctx.asCtx(),
+    );
+    expect((result.content[0] as { text: string }).text).toMatch(/path/);
   });
 });

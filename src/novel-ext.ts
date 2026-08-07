@@ -15,6 +15,7 @@ import {
 import {
   markWriting,
   planDraftNext,
+  planInspireStart,
   planNext,
   settlePending,
   shouldBlockPipelineTool,
@@ -145,16 +146,26 @@ export function createNovelExtension(labRoot: string) {
       name: "novel_pipeline",
       label: "Novel pipeline",
       description:
-        "Trigger one novel orchestration step when the user clearly asks to advance the pipeline or write the next draft scene. Actions: next (one TODO stage), draft_next (one missing draft scene). Do not call for vague continue/chat.",
+        "Trigger one novel orchestration step when the user clearly asks to advance the pipeline, write the next draft scene, or start Step1 from an inspiration note. Actions: next, draft_next, inspire_start (requires path).",
       promptGuidelines: [
-        "Use novel_pipeline only when the user clearly asks to advance a stage or write the next draft scene.",
+        "Use novel_pipeline only when the user clearly asks to advance a stage, write the next draft scene, or start from a named inspiration.",
         "Do not call novel_pipeline for vague phrases like 继续/下一步 without a clear target; ask first.",
         "Do not call novel_pipeline during a pipeline-turn writing round.",
+        "inspire_start needs path=inspiration/ideas/<file>.md; it does not check off S1.",
       ],
       parameters: Type.Object({
-        action: Type.Union([Type.Literal("next"), Type.Literal("draft_next")], {
-          description: "next = one TODO stage; draft_next = one draft scene",
-        }),
+        action: Type.Union(
+          [Type.Literal("next"), Type.Literal("draft_next"), Type.Literal("inspire_start")],
+          {
+            description:
+              "next = one TODO stage; draft_next = one draft scene; inspire_start = Step1 candidate from inspiration (needs path)",
+          },
+        ),
+        path: Type.Optional(
+          Type.String({
+            description: "For inspire_start: inspiration/ideas/<file>.md",
+          }),
+        ),
       }),
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         if (shouldBlockPipelineTool(pending, pipelineTurnInjected)) {
@@ -164,7 +175,14 @@ export function createNovelExtension(labRoot: string) {
           return toolText("已有待结算的编排步骤，请等待完成后再调用。");
         }
 
-        const plan = params.action === "next" ? planNext(P) : planDraftNext(P);
+        let plan;
+        if (params.action === "inspire_start") {
+          const rel = params.path?.trim();
+          if (!rel) return toolText("inspire_start 需要 path（inspiration/ideas/*.md）。");
+          plan = planInspireStart(P, rel);
+        } else {
+          plan = params.action === "next" ? planNext(P) : planDraftNext(P);
+        }
         if (plan.kind === "done" || plan.kind === "error") {
           return toolText(plan.message);
         }
@@ -175,6 +193,11 @@ export function createNovelExtension(labRoot: string) {
 
         pending = plan.pending;
         pi.sendUserMessage(plan.prompt, { deliverAs: "followUp" });
+        if (plan.pending.action === "inspire_start") {
+          return toolText(
+            "已排队从灵感写 Step1 候选。本回合结束后自动开写；完成后不勾选 S1，请再 /next 走 S1 门禁。",
+          );
+        }
         const label =
           plan.pending.action === "next" ? plan.pending.id : `场景${plan.pending.n}`;
         return toolText(`已排队编排写作：${label}。本回合结束后自动开写，完成后由门禁勾选。`);
@@ -401,6 +424,49 @@ export function createNovelExtension(labRoot: string) {
           return;
         }
         ctx.ui.notify(`已写砸。用内置 /tree 回跳，再 /rewrite-draft ${n}`, "warning");
+      },
+    });
+
+    pi.registerCommand("accept-note", {
+      description: "把 _inbox 条目移入正式灵感/素材目录",
+      handler: async (args, ctx) => {
+        const rel = args.trim();
+        if (!rel) {
+          ctx.ui.notify("用法：/accept-note <inbox相对路径>", "warning");
+          return;
+        }
+        const r = P.acceptNote(rel);
+        if (!r.ok) {
+          ctx.ui.notify(r.msg, "error");
+          return;
+        }
+        ctx.ui.notify(`已入库：${r.from} → ${r.to}`, "info");
+        refreshStatus(ctx);
+      },
+    });
+
+    pi.registerCommand("inspire-start", {
+      description: "从正式灵感写出 Step1 候选（不勾 S1）",
+      handler: async (args, ctx) => {
+        const rel = args.trim();
+        if (!rel) {
+          ctx.ui.notify("用法：/inspire-start inspiration/ideas/<file>.md", "warning");
+          return;
+        }
+        if (!ctx.isIdle()) {
+          ctx.ui.notify("Agent 忙碌中", "warning");
+          return;
+        }
+        const plan = planInspireStart(P, rel);
+        if (plan.kind === "error") {
+          ctx.ui.notify(plan.message, "error");
+          return;
+        }
+        if (plan.kind !== "followUp" || plan.pending.action !== "inspire_start") return;
+        ctx.ui.notify(`inspire-start: ${rel}`, "info");
+        pi.sendUserMessage(plan.prompt);
+        await ctx.waitForIdle();
+        finishSettle(ctx, settlePending(P, { ...plan.pending, phase: "writing" }));
       },
     });
   };
